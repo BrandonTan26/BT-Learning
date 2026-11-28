@@ -60,18 +60,51 @@ object GithubApi {
 
 object GeminiHelper {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(7, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
     private val defaultModels = listOf(
         "gemini-2.5-flash-lite",
         "gemini-2.5-flash",
-        "gemini-3.5-flash-lite"
+        "gemini-2.0-flash-lite",
+        "gemini-2.0-flash"
     )
     private var cachedWorkingModel: String? = null
+    private var discoveredModels: List<String>? = null
 
     data class AiDecision(val option: ExtractedQuizOption, val verifiedFromModul: Boolean)
+
+    private fun discoverFlashModels(apiKey: String): List<String> {
+        discoveredModels?.let { return it }
+        val found = mutableListOf<String>()
+        try {
+            val req = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models")
+                .addHeader("x-goog-api-key", apiKey)
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("models") ?: return emptyList()
+                for (i in 0 until arr.length()) {
+                    val m = arr.optJSONObject(i) ?: continue
+                    val methods = m.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
+                    if (!methods.contains("generateContent")) continue
+                    val name = m.optString("name", "").removePrefix("models/")
+                    if (name.contains("flash", ignoreCase = true) &&
+                        !name.contains("audio", ignoreCase = true) &&
+                        !name.contains("image", ignoreCase = true) &&
+                        !name.contains("tts", ignoreCase = true)
+                    ) {
+                        found.add(name)
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        if (found.isNotEmpty()) discoveredModels = found
+        return found
+    }
 
     fun verifyOrAnswer(
         apiKey: String,
@@ -88,10 +121,10 @@ object GeminiHelper {
         val opts = question.options.mapIndexed { i, o -> "${i + 1}. ${o.labelText}" }.joinToString("\n")
         val prompt = if (modulCandidate != null) {
             """
-            Verifikator ujian Functional Test Alfamart (SOP toko, POS, FEFO/FIFO, aset, SMK3/K3).
+            Kamu verifikator ujian Functional Test Alfamart (SOP toko, POS, FEFO/FIFO, aset, SMK3/K3).
             Kandidat dari Bank Modul (${modulCandidate.confidence}%): ${modulCandidate.matchedEntry.answer}
-            Jika jawaban modul tepat pilih nomor opsinya, jika salah pilih nomor opsi yang benar.
-            Wajib balas HANYA format: JAWABAN: <angka>
+            Cek apakah jawaban modul sudah tepat. Jika tepat pilih nomor opsinya; jika salah pilih nomor opsi yang benar.
+            Di baris terakhir wajib tulis persis: JAWABAN: <angka>
 
             Soal: ${question.questionText}
             Pilihan:
@@ -99,9 +132,9 @@ object GeminiHelper {
             """.trimIndent()
         } else {
             """
-            Trainer senior ujian Functional Test Alfamart (SOP toko, POS/void/retur, FEFO/FIFO, aset, SMK3/K3).
-            Perhatikan kata "kecuali", "yang benar", atau angka SOP. Pilih SATU opsi paling tepat.
-            Wajib balas HANYA format: JAWABAN: <angka>
+            Kamu trainer senior ujian Functional Test Alfamart (SOP toko, POS/void/retur, FEFO/FIFO, aset, SMK3/K3).
+            Perhatikan kata "kecuali", "yang benar", "yang salah", atau angka SOP. Pilih SATU nomor opsi yang paling akurat.
+            Di baris terakhir wajib tulis persis: JAWABAN: <angka>
 
             Soal: ${question.questionText}
             Pilihan:
@@ -109,43 +142,79 @@ object GeminiHelper {
             """.trimIndent()
         }
 
+        val genCfg = JSONObject()
+            .put("temperature", 0.0)
+            .put("maxOutputTokens", 512)
+
         val payload = JSONObject().apply {
             put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
-            put("generationConfig", JSONObject().put("temperature", 0.0).put("maxOutputTokens", 32))
+            put("generationConfig", genCfg)
         }
 
-        val tryOrder = buildList {
+        fun tryModelList(models: List<String>): AiDecision? {
+            for (model in models) {
+                for (attempt in 1..2) {
+                    val req = Request.Builder()
+                        .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+                        .addHeader("x-goog-api-key", cleanKey)
+                        .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                        .build()
+                    try {
+                        client.newCall(req).execute().use { resp ->
+                            if (resp.code == 429 || resp.code == 503) {
+                                Thread.sleep(1500L * attempt)
+                                return@use
+                            }
+                            if (!resp.isSuccessful) {
+                                return@use
+                            }
+                            cachedWorkingModel = model
+                            val body = resp.body?.string() ?: return@use
+                            val parts = JSONObject(body)
+                                .optJSONArray("candidates")?.optJSONObject(0)
+                                ?.optJSONObject("content")?.optJSONArray("parts")
+                                ?: return@use
+
+                            val sb = StringBuilder()
+                            for (p in 0 until parts.length()) {
+                                val t = parts.optJSONObject(p)?.optString("text", "") ?: ""
+                                if (t.isNotBlank()) sb.append(t).append('\n')
+                            }
+                            val txt = sb.toString()
+                            val explicit = Regex("JAWABAN\\s*[:=\\-]?\\s*(\\d+)", RegexOption.IGNORE_CASE)
+                                .find(txt)?.groupValues?.get(1)?.toIntOrNull()
+                            val num = explicit ?: Regex("\\b([1-${question.options.size}])\\b")
+                                .findAll(txt).lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
+                                ?: return@use
+
+                            val idx = num - 1
+                            if (idx in question.options.indices) {
+                                val picked = question.options[idx]
+                                val same = modulCandidate != null && picked.inputId == modulCandidate.option.inputId
+                                return AiDecision(picked, same)
+                            }
+                        }
+                    } catch (_: Exception) {
+                        if (attempt == 1) Thread.sleep(800)
+                    }
+                    // Jika gagal selain 429/503, langsung pindah ke model berikutnya
+                    break
+                }
+            }
+            return null
+        }
+
+        val initialOrder = buildList {
             cachedWorkingModel?.let { add(it) }
             addAll(defaultModels)
-        }.distinct().take(2)
+        }.distinct()
 
-        for (model in tryOrder) {
-            val req = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
-                .addHeader("x-goog-api-key", cleanKey)
-                .post(payload.toString().toRequestBody("application/json".toMediaType()))
-                .build()
-            try {
-                client.newCall(req).execute().use { resp ->
-                    if (resp.code == 429) {
-                        Thread.sleep(900)
-                        return@use
-                    }
-                    if (!resp.isSuccessful) return@use
-                    cachedWorkingModel = model
-                    val body = resp.body?.string() ?: return@use
-                    val txt = JSONObject(body).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")
-                        ?.optJSONArray("parts")?.optJSONObject(0)?.optString("text", "") ?: ""
-                    val explicit = Regex("JAWABAN\\s*:\\s*(\\d+)", RegexOption.IGNORE_CASE).find(txt)?.groupValues?.get(1)?.toIntOrNull()
-                    val num = explicit ?: Regex("\\d+").findAll(txt).lastOrNull()?.value?.toIntOrNull() ?: return@use
-                    val idx = num - 1
-                    if (idx in question.options.indices) {
-                        val picked = question.options[idx]
-                        val same = modulCandidate != null && picked.inputId == modulCandidate.option.inputId
-                        return AiDecision(picked, same)
-                    }
-                }
-            } catch (_: Exception) {}
+        tryModelList(initialOrder)?.let { return it }
+
+        // Fallback otomatis: cari model Flash yang aktif di API Key kamu
+        val extraModels = discoverFlashModels(cleanKey).filterNot { it in initialOrder }.take(3)
+        if (extraModels.isNotEmpty()) {
+            tryModelList(extraModels)?.let { return it }
         }
         return null
     }
