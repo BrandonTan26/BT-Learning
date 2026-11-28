@@ -1,0 +1,68 @@
+name: Build BT-Learning APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Restore & Verifikasi Keystore Permanen
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "ERROR: Secret KEYSTORE_B64 kosong! Cek Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | tr -d '\n\r ' | base64 -d > bt-permanent.keystore
+          keytool -list -keystore bt-permanent.keystore -storepass android -alias androiddebugkey
+
+      - name: Pre-Build Database Kisi-Kisi Siap Pakai (Anti-Duplikat)
+        run: |
+          pip install --quiet pypdf || true
+          python3 scripts/build_db.py
+          rm -rf app/src/main/assets/kisi_kisi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: gradle assembleDebug -PappBuildNum=${{ github.run_number }} -PgeminiApiKey="$GEMINI_API_KEY" --stacktrace
+
+      - name: Rename APK ke BT-AH.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk BT-AH.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BT-AH-APK
+          path: BT-AH.apk
+
+      - name: Publish GitHub Release untuk Pop-Up Auto Update
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v2.${{ github.run_number }}"
+          gh release create "$TAG" "BT-AH.apk" \
+            --title "BT-V.2.${{ github.run_number }} ULTIMATE" \
+            --notes "Pembaruan fitur dan perbaikan stabilitas BT-Learning." \
+            --latest
