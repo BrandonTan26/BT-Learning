@@ -409,9 +409,8 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, "btlearning_v
             put("source_type", entry.sourceType)
             put("confidence", entry.confidence)
         }
-        try {
-            writableDatabase.insert("quiz_history", null, cv)
-        } catch (_: Exception) {
+        val res = writableDatabase.insert("quiz_history", null, cv)
+        if (res == -1L) {
             try { writableDatabase.execSQL("ALTER TABLE quiz_history ADD COLUMN question_no TEXT NOT NULL DEFAULT ''") } catch (_: Exception) {}
             writableDatabase.insert("quiz_history", null, cv)
         }
