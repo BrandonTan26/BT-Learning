@@ -69,8 +69,9 @@ jobs:
           RUN_NUM: ${{ github.run_number }}
         run: |
           TAG="v2.build-${RUN_NUM}"
-          NOTES=$(python3 -c 'import json, os; m=json.load(open("build_output/db_meta.json")); print(f"Update BT-Learning Build #{os.environ[\"RUN_NUM\"]}\n- Total Modul Siap Pakai: {m[\"module_count\"]} modul ({m[\"qa_count\"]} soal unik)\n- Instant Sync Database + Mesin Baca 3 Lapis Anti-Ketimbun")')
+          MOD_COUNT=$(python3 -c "import json; print(json.load(open('build_output/db_meta.json')).get('module_count', 0))")
+          QA_COUNT=$(python3 -c "import json; print(json.load(open('build_output/db_meta.json')).get('qa_count', 0))")
           gh release create "$TAG" BT-AH.apk \
             --title "BT-V.2.${RUN_NUM} ULTIMATE" \
-            --notes "$NOTES" \
+            --notes "Update BT-Learning Build #${RUN_NUM} - ${MOD_COUNT} modul (${QA_COUNT} soal unik) siap pakai + Instant Sync Database & Mesin Baca 3 Lapis." \
             --latest
