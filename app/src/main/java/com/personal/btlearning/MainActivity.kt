@@ -418,6 +418,82 @@ class MainActivity : AppCompatActivity() {
         else Toast.makeText(this, reason, Toast.LENGTH_SHORT).show()
     }
 
+    private suspend fun evalJsSuspend(script: String): String? {
+        val deferred = CompletableDeferred<String?>()
+        withContext(Dispatchers.Main) {
+            webView.evaluateJavascript(script) { res -> deferred.complete(res) }
+        }
+        return deferred.await()
+    }
+
+    private suspend fun solveSingleQuestion(
+        q: ExtractedQuizQuestion,
+        useAi: Boolean,
+        isCrosscheck: Boolean
+    ): Boolean {
+        val labelPrefix = if (isCrosscheck) "CEK ULANG" else "SCAN"
+        withContext(Dispatchers.Main) {
+            setStatus("$labelPrefix No.${q.numberText}", "#FEF3C7", "#B45309", "Mencocokkan modul No.${q.numberText}...")
+        }
+
+        val candidates = db.findTopCandidatesForQuestion(q.questionText)
+        val match = TextMatcher.findBestOptionMatch(q, candidates)
+
+        var finalOption: ExtractedQuizOption? = null
+        var finalBadge = ""
+        var isAiBadge = false
+        var histType = "BANK MODUL"
+        var histConf = 100
+
+        // Prioritas 100% Bank Modul / Upload Manual di HP (AI tidak menimpa jawaban modul)
+        if (match != null && match.confidence >= 55) {
+            finalOption = match.option
+            finalBadge = "✓ ${match.confidence}% • MODUL"
+            isAiBadge = false
+            histType = "BANK MODUL"
+            histConf = match.confidence
+        } else if (useAi) {
+            withContext(Dispatchers.Main) {
+                setStatus("AI No.${q.numberText}", "#FEF9C3", "#854D0E", "AI menjawab No.${q.numberText}...")
+            }
+            val aiDec = GeminiHelper.verifyOrAnswer(prefs.geminiApiKey, q, match, prefs.geminiActiveModel)
+            if (aiDec != null) {
+                finalOption = aiDec.option
+                finalBadge = "🤖 JAWABAN AI"
+                isAiBadge = true
+                histType = "JAWABAN AI"
+                histConf = 88
+            } else if (match != null) {
+                finalOption = match.option
+                finalBadge = "✓ ${match.confidence}% • MODUL"
+                isAiBadge = false
+                histType = "BANK MODUL"
+                histConf = match.confidence
+            }
+        } else if (match != null) {
+            finalOption = match.option
+            finalBadge = "✓ ${match.confidence}% • MODUL"
+            isAiBadge = false
+            histType = "BANK MODUL"
+            histConf = match.confidence
+        }
+
+        if (finalOption != null) {
+            db.addHistory(
+                QuizHistoryEntry(
+                    questionNo = q.numberText,
+                    question = q.questionText,
+                    selectedAnswer = finalOption.labelText,
+                    sourceType = histType,
+                    confidence = histConf
+                )
+            )
+            evalJsSuspend(MoodleJs.clickOpt(finalOption.inputId, finalBadge, isAiBadge))
+            return true
+        }
+        return false
+    }
+
     private fun runQuizScanCycle() {
         if (!isScanning || isCycleRunning) return
         isCycleRunning = true
@@ -442,85 +518,35 @@ class MainActivity : AppCompatActivity() {
                     var answered = 0
                     val useAi = prefs.aiCorrectionEnabled && prefs.geminiApiKey.isNotBlank()
 
+                    // TAHAP 1: Scan seluruh soal di halaman
                     for (q in questions) {
                         if (!isActive || !isScanning) break
+                        if (solveSingleQuestion(q, useAi, isCrosscheck = false)) answered++
+                        delay(40)
+                    }
 
-                        withContext(Dispatchers.Main) {
-                            setStatus("VERIFIKASI No.${q.numberText}", "#FEF3C7", "#B45309", "Mencari materi & verifikasi soal...")
+                    // TAHAP 2: DOUBLE CROSSCHECK (pastikan tidak ada 1 soal pun yang terlewat)
+                    if (isActive && isScanning) {
+                        delay(250)
+                        val recheckRaw = evalJsSuspend(MoodleJs.EXTRACT_Q)
+                        val unchecked = parseQuestions(recheckRaw).filter { q -> q.options.none { it.isChecked } }
+                        for (q in unchecked) {
+                            if (!isActive || !isScanning) break
+                            if (solveSingleQuestion(q, useAi, isCrosscheck = true)) answered++
+                            delay(80)
                         }
-
-                        val candidates = db.findTopCandidatesForQuestion(q.questionText)
-                        val match = TextMatcher.findBestOptionMatch(q, candidates)
-
-                        var finalOption: ExtractedQuizOption? = null
-                        var finalBadge = ""
-                        var isAiBadge = false
-                        var histType = "TERVERIFIKASI"
-                        var histConf = 100
-
-                        if (match != null) {
-                            if (useAi && match.confidence < 90) {
-                                val aiDec = GeminiHelper.verifyOrAnswer(prefs.geminiApiKey, q, match, prefs.geminiActiveModel)
-                                if (aiDec != null) {
-                                    finalOption = aiDec.option
-                                    if (aiDec.verifiedFromModul) {
-                                        finalBadge = "✓ TERVERIFIKASI"
-                                        histType = "TERVERIFIKASI"
-                                        histConf = 100
-                                    } else {
-                                        finalBadge = "🤖 AI KOREKSI"
-                                        isAiBadge = true
-                                        histType = "AI KOREKSI"
-                                        histConf = 90
-                                    }
-                                } else {
-                                    finalOption = match.option
-                                    finalBadge = "✓ ${match.confidence}% • MODUL"
-                                    histType = "BANK MODUL"
-                                    histConf = match.confidence
-                                }
-                            } else {
-                                finalOption = match.option
-                                finalBadge = "✓ TERVERIFIKASI"
-                                histType = "TERVERIFIKASI"
-                                histConf = match.confidence
-                            }
-                        } else if (useAi) {
-                            val aiDec = GeminiHelper.verifyOrAnswer(prefs.geminiApiKey, q, null, prefs.geminiActiveModel)
-                            if (aiDec != null) {
-                                finalOption = aiDec.option
-                                finalBadge = "🤖 JAWABAN AI"
-                                isAiBadge = true
-                                histType = "JAWABAN AI"
-                                histConf = 88
-                            }
-                        }
-
-                        if (finalOption != null) {
-                            answered++
-                            db.addHistory(
-                                QuizHistoryEntry(
-                                    questionNo = q.numberText,
-                                    question = q.questionText,
-                                    selectedAnswer = finalOption.labelText,
-                                    sourceType = histType,
-                                    confidence = histConf
-                                )
-                            )
-                            withContext(Dispatchers.Main) {
-                                webView.evaluateJavascript(MoodleJs.clickOpt(finalOption.inputId, finalBadge, isAiBadge), null)
-                            }
-                        }
-                        delay(35)
                     }
 
                     withContext(Dispatchers.Main) {
                         isCycleRunning = false
                         refreshCounters()
                         if (!isScanning) return@withContext
-                        if (prefs.autoPilotEnabled) {
+                        if (answered == 0) {
+                            val err = GeminiHelper.lastError.ifBlank { "Tidak ada di modul & AI belum aktif/limit." }
+                            stopScanning("0/${questions.size} terjawab! Cek Pengaturan AI: $err", playAlarm = false)
+                        } else if (prefs.autoPilotEnabled) {
                             setStatus("NEXT ($answered/${questions.size})", "#DCFCE7", "#15803D", "Pindah halaman berikutnya...")
-                            delay(250)
+                            delay(300)
                             if (!isScanning) return@withContext
                             waitingForNextPage = true
                             webView.evaluateJavascript(MoodleJs.CLICK_NEXT_SAFE) { res ->
