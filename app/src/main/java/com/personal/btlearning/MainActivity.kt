@@ -69,6 +69,8 @@ class MainActivity : AppCompatActivity() {
 
     private var activeModuleRefresh: (() -> Unit)? = null
     private var activeUploadStatus: TextView? = null
+    private var isUpdateDialogShowing = false
+    private var lastUpdateCheckMs = 0L
 
     private val dbMetaUrl = "https://github.com/BrandonTan26/BT-Learning/releases/download/kisi-db-latest/db_meta.json"
     private val dbGzUrl = "https://github.com/BrandonTan26/BT-Learning/releases/download/kisi-db-latest/prebuilt_btlearning.db.gz"
@@ -138,7 +140,6 @@ class MainActivity : AppCompatActivity() {
 
         lifecycleScope.launch(Dispatchers.IO) {
             syncPrebuiltDbFromGithub(manualTrigger = false)
-            checkAppUpdate(showIfUpToDate = false)
         }
 
         etUrl.setText(prefs.lastUrl)
@@ -148,6 +149,13 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         bgm.startIfEnabled(prefs.bgmEnabled)
+        val now = System.currentTimeMillis()
+        if (!isUpdateDialogShowing && now - lastUpdateCheckMs > 30_000L) {
+            lastUpdateCheckMs = now
+            lifecycleScope.launch(Dispatchers.IO) {
+                checkAppUpdate(showIfUpToDate = false)
+            }
+        }
     }
 
     override fun onPause() {
@@ -293,7 +301,6 @@ class MainActivity : AppCompatActivity() {
             text = "${getAppVersionName()} • Personal Unlimited"
             textSize = 10f
             setTextColor(Color.parseColor("#94A3B8"))
-            setOnClickListener { lifecycleScope.launch(Dispatchers.IO) { checkAppUpdate(showIfUpToDate = true) } }
         }
         bottomPanel.addView(tvFooterVersion)
 
@@ -649,6 +656,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showUpdatePopupDialog(rel: AppReleaseInfo) {
+        if (isUpdateDialogShowing) return
+        isUpdateDialogShowing = true
+
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(18), dp(20), dp(14))
@@ -740,6 +750,7 @@ class MainActivity : AppCompatActivity() {
                 }
             )
         }
+        dlg.setOnDismissListener { isUpdateDialogShowing = false }
         dlg.show()
     }
 
@@ -1191,7 +1202,7 @@ class MainActivity : AppCompatActivity() {
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val hCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
         hCol.addView(TextView(this).apply { text = "Pengaturan"; textSize = 19f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#0F172A")) })
-        hCol.addView(TextView(this).apply { text = "AI Gemini, fitur cerdas, update & akun NIK"; textSize = 12f; setTextColor(Color.parseColor("#64748B")) })
+        hCol.addView(TextView(this).apply { text = "AI Gemini, fitur cerdas & akun NIK"; textSize = 12f; setTextColor(Color.parseColor("#64748B")) })
         val btnClose = TextView(this).apply {
             text = "Tutup"; textSize = 12f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#0F172A"))
             background = boxBg("#FFFFFF", 12, "#CBD5E1"); setPadding(dp(14), dp(8), dp(14), dp(8))
@@ -1299,17 +1310,6 @@ class MainActivity : AppCompatActivity() {
         prefCard.addView(prefSwitch("Musik Latar (BGM)", "Putar musik latar saat membuka aplikasi", prefs.bgmEnabled) { prefs.bgmEnabled = it; bgm.startIfEnabled(it) })
         prefCard.addView(prefSwitch("Alarm Selesai", "Bunyi & getar saat kuis selesai diisi", prefs.finishAlarmEnabled) { prefs.finishAlarmEnabled = it })
         root.addView(prefCard)
-
-        val btnCheckUpd = TextView(this).apply {
-            text = "🔍 Cek Pembaruan Aplikasi Sekarang"; textSize = 13f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-            setTextColor(Color.WHITE); background = boxBg("#2563EB", 12); setPadding(0, dp(12), 0, dp(12))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) }
-            setOnClickListener {
-                Toast.makeText(this@MainActivity, "Mengecek versi terbaru...", Toast.LENGTH_SHORT).show()
-                lifecycleScope.launch(Dispatchers.IO) { checkAppUpdate(showIfUpToDate = true) }
-            }
-        }
-        root.addView(btnCheckUpd)
 
         root.addView(TextView(this).apply { text = "MANAJEMEN NIK & AUTO LOGIN (UNLIMITED)"; textSize = 11f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#64748B")); setPadding(dp(4), 0, 0, dp(6)) })
         val nikCard = LinearLayout(this).apply {
