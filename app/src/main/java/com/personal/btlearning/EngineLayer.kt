@@ -73,7 +73,11 @@ object GeminiHelper {
     private var cachedWorkingModel: String? = null
     private var discoveredModels: List<String>? = null
 
+    @Volatile
+    var lastError: String = ""
+
     data class AiDecision(val option: ExtractedQuizOption, val verifiedFromModul: Boolean)
+    data class TestResult(val ok: Boolean, val message: String)
 
     private fun discoverFlashModels(apiKey: String): List<String> {
         discoveredModels?.let { return it }
@@ -106,6 +110,42 @@ object GeminiHelper {
         return found
     }
 
+    fun testKey(apiKey: String): TestResult {
+        val cleanKey = apiKey.trim().removeSurrounding("\"").removeSurrounding("'")
+        if (cleanKey.isBlank()) return TestResult(false, "API Key kosong! Masukkan API Key Gemini atau cek Secret GitHub.")
+        val candidates = (defaultModels + discoverFlashModels(cleanKey)).distinct()
+        var err = "Tidak ada respons."
+        for (model in candidates) {
+            val payload = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "Jawab OK")))))
+            val req = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+                .addHeader("x-goog-api-key", cleanKey)
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            try {
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        cachedWorkingModel = model
+                        lastError = ""
+                        return TestResult(true, "AI AKTIF ($model)")
+                    }
+                    val body = resp.body?.string() ?: ""
+                    val msg = try { JSONObject(body).optJSONObject("error")?.optString("message", "") ?: "" } catch (_: Exception) { "" }
+                    err = "HTTP ${resp.code} ($model): ${msg.take(90)}"
+                    if (resp.code == 400 || resp.code == 401 || resp.code == 403) {
+                        lastError = err
+                        return TestResult(false, "Key ditolak • $err")
+                    }
+                }
+            } catch (e: Exception) {
+                lastError = "Koneksi gagal: ${e.message}"
+                return TestResult(false, lastError)
+            }
+        }
+        lastError = err
+        return TestResult(false, err)
+    }
+
     fun verifyOrAnswer(
         apiKey: String,
         question: ExtractedQuizQuestion,
@@ -113,7 +153,10 @@ object GeminiHelper {
         preferredModel: String = ""
     ): AiDecision? {
         val cleanKey = apiKey.trim().removeSurrounding("\"").removeSurrounding("'")
-        if (cleanKey.isBlank() || question.options.isEmpty()) return null
+        if (cleanKey.isBlank() || question.options.isEmpty()) {
+            lastError = "API Key kosong"
+            return null
+        }
         if (cachedWorkingModel.isNullOrBlank() && preferredModel.isNotBlank()) {
             cachedWorkingModel = preferredModel
         }
@@ -153,7 +196,9 @@ object GeminiHelper {
 
         fun tryModelList(models: List<String>): AiDecision? {
             for (model in models) {
-                for (attempt in 1..2) {
+                var attempt = 1
+                while (attempt <= 2) {
+                    var shouldRetry = false
                     val req = Request.Builder()
                         .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
                         .addHeader("x-goog-api-key", cleanKey)
@@ -162,13 +207,18 @@ object GeminiHelper {
                     try {
                         client.newCall(req).execute().use { resp ->
                             if (resp.code == 429 || resp.code == 503) {
-                                Thread.sleep(1500L * attempt)
+                                lastError = "HTTP ${resp.code} (Limit kuota AI)"
+                                shouldRetry = true
                                 return@use
                             }
                             if (!resp.isSuccessful) {
+                                val body = resp.body?.string() ?: ""
+                                val msg = try { JSONObject(body).optJSONObject("error")?.optString("message", "") ?: "" } catch (_: Exception) { "" }
+                                lastError = "HTTP ${resp.code}: ${msg.take(70)}"
                                 return@use
                             }
                             cachedWorkingModel = model
+                            lastError = ""
                             val body = resp.body?.string() ?: return@use
                             val parts = JSONObject(body)
                                 .optJSONArray("candidates")?.optJSONObject(0)
@@ -194,11 +244,16 @@ object GeminiHelper {
                                 return AiDecision(picked, same)
                             }
                         }
-                    } catch (_: Exception) {
-                        if (attempt == 1) Thread.sleep(800)
+                    } catch (e: Exception) {
+                        lastError = "Koneksi AI gagal: ${e.message?.take(50)}"
+                        shouldRetry = true
                     }
-                    // Jika gagal selain 429/503, langsung pindah ke model berikutnya
-                    break
+                    if (shouldRetry && attempt == 1) {
+                        Thread.sleep(1600L)
+                        attempt++
+                    } else {
+                        break
+                    }
                 }
             }
             return null
@@ -211,7 +266,6 @@ object GeminiHelper {
 
         tryModelList(initialOrder)?.let { return it }
 
-        // Fallback otomatis: cari model Flash yang aktif di API Key kamu
         val extraModels = discoverFlashModels(cleanKey).filterNot { it in initialOrder }.take(3)
         if (extraModels.isNotEmpty()) {
             tryModelList(extraModels)?.let { return it }
