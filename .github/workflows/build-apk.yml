@@ -46,10 +46,27 @@ jobs:
           java-version: "17"
           distribution: "temurin"
 
+      - name: Setup Fixed Debug Keystore (Anti Paket Berbenturan)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p ~/.android
+          if gh release download kisi-db-latest -p debug.keystore -O ~/.android/debug.keystore --clobber >/dev/null 2>&1; then
+            echo "Menggunakan keystore tetap yang sudah tersimpan."
+          else
+            keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            gh release upload kisi-db-latest ~/.android/debug.keystore --clobber
+          fi
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+
+      - name: Ringankan Ukuran APK (Materi Disync Instan via DB GZIP)
+        run: |
+          rm -rf app/src/main/assets/kisi_kisi
+          rm -f app/src/main/assets/prebuilt_btlearning.db
 
       - name: Build APK
         env:
@@ -79,5 +96,5 @@ jobs:
           QA_COUNT=$(python3 -c "import json; print(json.load(open('build_output/db_meta.json')).get('qa_count', 0))")
           gh release create "$TAG" BT-AH.apk \
             --title "BT-V.2.${RUN_NUM} ULTIMATE" \
-            --notes "Update BT-Learning Build #${RUN_NUM} - ${MOD_COUNT} modul (${QA_COUNT} soal unik) siap pakai + Instant Sync Database & Mesin Baca 3 Lapis." \
+            --notes "Update BT-Learning Build #${RUN_NUM} - ${MOD_COUNT} modul (${QA_COUNT} soal unik) siap pakai + APK Ringan & Keystore Tetap." \
             --latest
