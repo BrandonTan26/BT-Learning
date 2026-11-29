@@ -37,9 +37,11 @@ import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.*
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.File
 import java.io.FileOutputStream
+import java.util.zip.GZIPInputStream
 
 class MainActivity : AppCompatActivity() {
 
@@ -67,6 +69,9 @@ class MainActivity : AppCompatActivity() {
 
     private var activeModuleRefresh: (() -> Unit)? = null
     private var activeUploadStatus: TextView? = null
+
+    private val dbMetaUrl = "https://github.com/BrandonTan26/BT-Learning/releases/download/kisi-db-latest/db_meta.json"
+    private val dbGzUrl = "https://github.com/BrandonTan26/BT-Learning/releases/download/kisi-db-latest/prebuilt_btlearning.db.gz"
 
     private val filePicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) handleFilesUpload(uris)
@@ -111,6 +116,11 @@ class MainActivity : AppCompatActivity() {
             if (builtInSet.isNotEmpty()) {
                 prefs.importedBuiltInFiles = prefs.importedBuiltInFiles + builtInSet
             }
+            try {
+                val metaText = assets.open("db_meta.json").bufferedReader().use { it.readText() }
+                val metaVer = JSONObject(metaText).optString("version", "").trim()
+                if (metaVer.isNotEmpty()) prefs.installedDbVersion = metaVer
+            } catch (_: Exception) {}
         } catch (_: Exception) {}
     }
 
@@ -127,7 +137,7 @@ class MainActivity : AppCompatActivity() {
         refreshCounters()
 
         lifecycleScope.launch(Dispatchers.IO) {
-            syncKisiKisiFromGithub(manualTrigger = false)
+            syncPrebuiltDbFromGithub(manualTrigger = false)
             checkAppUpdate(showIfUpToDate = false)
         }
 
@@ -445,7 +455,7 @@ class MainActivity : AppCompatActivity() {
         var histType = "BANK MODUL"
         var histConf = 100
 
-        // Prioritas 100% Bank Modul / Upload Manual di HP (AI tidak menimpa jawaban modul)
+        // Prioritas 100% Bank Modul (semua 90+ modul dibaca sama rata; AI hanya jika tidak ada di modul)
         if (match != null && match.confidence >= 55) {
             finalOption = match.option
             finalBadge = "✓ ${match.confidence}% • MODUL"
@@ -783,81 +793,95 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== GITHUB KISI-KISI SYNC ====================
-    private suspend fun syncKisiKisiFromGithub(manualTrigger: Boolean) {
+    // ==================== INSTANT SYNC 1 FILE DATABASE JADI DARI PABRIK GITHUB ====================
+    private suspend fun syncPrebuiltDbFromGithub(manualTrigger: Boolean) {
         if (manualTrigger) {
             withContext(Dispatchers.Main) {
                 activeUploadStatus?.visibility = View.VISIBLE
-                activeUploadStatus?.text = "🔄 Mengecek kisi-kisi terbaru dari GitHub..."
+                activeUploadStatus?.text = "⚡ Mengecek paket database kisi-kisi terbaru..."
             }
         }
         try {
-            val req = Request.Builder()
-                .url(GithubApi.KISI_URL)
-                .addHeader("Accept", "application/vnd.github.v3+json")
-                .addHeader("User-Agent", "BTLearningApp")
-                .get()
-                .build()
-            GithubApi.client.newCall(req).execute().use { resp ->
+            val metaReq = Request.Builder().url(dbMetaUrl).addHeader("User-Agent", "BTLearningApp").get().build()
+            var remoteVersion = ""
+            var remoteModules = 0
+            var remoteQa = 0
+
+            GithubApi.client.newCall(metaReq).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    if (manualTrigger) withContext(Dispatchers.Main) { activeUploadStatus?.text = "Gagal cek GitHub (HTTP ${resp.code})" }
+                    if (manualTrigger) {
+                        withContext(Dispatchers.Main) {
+                            activeUploadStatus?.text = "Paket database pabrik belum tersedia (HTTP ${resp.code})."
+                        }
+                    }
                     return
                 }
-                val arr = JSONArray(resp.body?.string() ?: "[]")
-                val synced = prefs.syncedGithubFiles.toMutableSet()
-                val builtIn = prefs.importedBuiltInFiles
-                var totalAdded = 0
-                var newFiles = 0
+                val obj = JSONObject(resp.body?.string() ?: "{}")
+                remoteVersion = obj.optString("version", "").trim()
+                remoteModules = obj.optInt("module_count", 0)
+                remoteQa = obj.optInt("qa_count", 0)
+            }
 
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    if (obj.optString("type") != "file") continue
-                    val name = obj.optString("name", "")
-                    val sha = obj.optString("sha", "")
-                    val dlUrl = obj.optString("download_url", "")
-                    val lower = name.lowercase()
-                    if (dlUrl.isBlank() || !(lower.endsWith(".xlsx") || lower.endsWith(".csv") || lower.endsWith(".json") || lower.endsWith(".pdf") || lower.endsWith(".txt"))) continue
+            if (remoteVersion.isBlank()) return
 
-                    val key = "$name|$sha"
-                    if (key in synced) continue
-                    if (name in builtIn && synced.none { it.startsWith("$name|") }) { synced.add(key); continue }
+            if (!manualTrigger && remoteVersion == prefs.installedDbVersion && db.getQaCount() > 0) {
+                return
+            }
+            if (manualTrigger && remoteVersion == prefs.installedDbVersion && db.getQaCount() >= remoteQa && remoteQa > 0) {
+                withContext(Dispatchers.Main) {
+                    activeUploadStatus?.text = "✅ Database sudah paling baru ($remoteModules modul • $remoteQa soal siap pakai)."
+                }
+                return
+            }
 
-                    newFiles++
-                    withContext(Dispatchers.Main) {
-                        activeUploadStatus?.visibility = View.VISIBLE
-                        activeUploadStatus?.text = "⬇️ Mengunduh $name..."
-                    }
-                    val tmpFile = File(cacheDir, "gh_${System.currentTimeMillis()}_$name")
-                    try {
-                        val dlReq = Request.Builder().url(dlUrl).addHeader("User-Agent", "BTLearningApp").get().build()
-                        GithubApi.client.newCall(dlReq).execute().use { dlResp ->
-                            if (dlResp.isSuccessful) {
-                                dlResp.body?.byteStream()?.use { input ->
-                                    FileOutputStream(tmpFile).use { output -> input.copyTo(output) }
-                                }
-                                totalAdded += StreamingFileParser.parseFromFile(this@MainActivity, tmpFile, name, db) {}
-                                synced.add(key)
+            withContext(Dispatchers.Main) {
+                activeUploadStatus?.visibility = View.VISIBLE
+                activeUploadStatus?.text = "⚡ Memasang $remoteModules modul ($remoteQa soal) secara instan..."
+                if (!isScanning && !currentPageUrl.contains("/login/", ignoreCase = true)) {
+                    setStatus("SYNC", "#DBEAFE", "#1D4ED8", "Memasang $remoteModules modul siap pakai...")
+                }
+            }
+
+            val tmpDb = File(cacheDir, "remote_kisi_${System.currentTimeMillis()}.db")
+            try {
+                val gzReq = Request.Builder().url(dbGzUrl).addHeader("User-Agent", "BTLearningApp").get().build()
+                GithubApi.client.newCall(gzReq).execute().use { gzResp ->
+                    if (!gzResp.isSuccessful) {
+                        if (manualTrigger) {
+                            withContext(Dispatchers.Main) {
+                                activeUploadStatus?.text = "Gagal unduh database (HTTP ${gzResp.code})"
                             }
                         }
-                    } finally {
-                        if (tmpFile.exists()) tmpFile.delete()
+                        return
+                    }
+                    val stream = gzResp.body?.byteStream() ?: return
+                    GZIPInputStream(stream).use { gis ->
+                        FileOutputStream(tmpDb).use { fos ->
+                            gis.copyTo(fos)
+                        }
                     }
                 }
-                prefs.syncedGithubFiles = synced
+
+                val (mergedCount, mergedMods) = db.mergeRemoteDatabase(tmpDb, prefs.importedBuiltInFiles)
+                prefs.importedBuiltInFiles = mergedMods
+                prefs.installedDbVersion = remoteVersion
+
                 withContext(Dispatchers.Main) {
                     refreshCounters()
                     activeModuleRefresh?.invoke()
-                    if (newFiles > 0) {
-                        val msg = "✅ +$totalAdded soal baru dari $newFiles file GitHub!"
-                        activeUploadStatus?.text = msg
-                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
-                    } else if (manualTrigger) {
-                        activeUploadStatus?.text = "✅ Semua modul sudah paling baru."
-                    }
+                    val msg = "✅ Siap pakai! ${mergedMods.size} modul ($mergedCount soal) langsung terpasang."
+                    activeUploadStatus?.text = msg
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                 }
+            } finally {
+                if (tmpDb.exists()) tmpDb.delete()
             }
         } catch (e: Exception) {
-            if (manualTrigger) withContext(Dispatchers.Main) { activeUploadStatus?.text = "Error: ${e.message}" }
+            if (manualTrigger) {
+                withContext(Dispatchers.Main) {
+                    activeUploadStatus?.text = "Gagal sync: ${e.message}"
+                }
+            }
         }
     }
 
@@ -876,7 +900,7 @@ class MainActivity : AppCompatActivity() {
 
         val btnSync = TextView(this).apply {
             text = "↻"; textSize = 18f; setTextColor(Color.parseColor("#2563EB")); setPadding(dp(10), dp(4), dp(10), dp(4))
-            setOnClickListener { lifecycleScope.launch(Dispatchers.IO) { syncKisiKisiFromGithub(manualTrigger = true) } }
+            setOnClickListener { lifecycleScope.launch(Dispatchers.IO) { syncPrebuiltDbFromGithub(manualTrigger = true) } }
         }
         val btnClose = TextView(this).apply { text = "✕"; textSize = 18f; setTextColor(Color.parseColor("#64748B")); setPadding(dp(10), dp(4), dp(4), dp(4)) }
         headerRow.addView(titleCol); headerRow.addView(btnSync); headerRow.addView(btnClose)
@@ -969,6 +993,7 @@ class MainActivity : AppCompatActivity() {
                 db.clearAllQa()
                 prefs.importedBuiltInFiles = emptySet()
                 prefs.syncedGithubFiles = emptySet()
+                prefs.installedDbVersion = ""
                 refreshCounters()
             }
             .create()
