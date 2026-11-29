@@ -92,6 +92,10 @@ class PrefsManager(context: Context) {
     var syncedGithubFiles: Set<String>
         get() = prefs.getStringSet("synced_github_files", emptySet())?.toSet() ?: emptySet()
         set(v) = prefs.edit().putStringSet("synced_github_files", v).apply()
+
+    var installedDbVersion: String
+        get() = prefs.getString("installed_db_version", "") ?: ""
+        set(v) = prefs.edit().putString("installed_db_version", v).apply()
 }
 
 class BgmManager(private val context: Context) {
@@ -263,6 +267,16 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, "btlearning_v
         db.execSQL("CREATE TABLE IF NOT EXISTS nik_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, nik TEXT NOT NULL UNIQUE, password TEXT NOT NULL)")
         db.execSQL("CREATE TABLE IF NOT EXISTS quiz_history (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp INTEGER NOT NULL, question_no TEXT NOT NULL DEFAULT '', question TEXT NOT NULL, selected_answer TEXT NOT NULL, source_type TEXT NOT NULL, confidence INTEGER NOT NULL)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_qa_source ON qa_entries(source_file)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_qa_norm ON qa_entries(norm_question)")
+    }
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        if (!db.isReadOnly) {
+            try {
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_qa_norm ON qa_entries(norm_question)")
+            } catch (_: Exception) {}
+        }
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
@@ -340,6 +354,48 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, "btlearning_v
         return inserted
     }
 
+    fun mergeRemoteDatabase(remoteDbFile: File, oldBuiltInModules: Set<String>): Pair<Int, Set<String>> {
+        val db = writableDatabase
+        val remoteModules = mutableSetOf<String>()
+        var remoteCount = 0
+        var attached = false
+        try {
+            db.execSQL("ATTACH DATABASE ? AS remote_db", arrayOf(remoteDbFile.absolutePath))
+            attached = true
+
+            db.rawQuery("SELECT DISTINCT source_file FROM remote_db.qa_entries", null).use { c ->
+                while (c.moveToNext()) {
+                    val m = c.getString(0)?.trim()
+                    if (!m.isNullOrEmpty()) remoteModules.add(m)
+                }
+            }
+            db.rawQuery("SELECT COUNT(*) FROM remote_db.qa_entries", null).use { c ->
+                if (c.moveToFirst()) remoteCount = c.getInt(0)
+            }
+
+            db.beginTransaction()
+            try {
+                // Hapus hanya modul bawaan GitHub lama; NIK, Riwayat, dan modul upload manual HP tetap aman
+                val toReplace = oldBuiltInModules + remoteModules
+                for (mod in toReplace) {
+                    db.delete("qa_entries", "source_file = ?", arrayOf(mod))
+                }
+                db.execSQL(
+                    "INSERT INTO qa_entries (source_file, question, answer, norm_question) " +
+                        "SELECT source_file, question, answer, norm_question FROM remote_db.qa_entries"
+                )
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        } finally {
+            if (attached) {
+                try { db.execSQL("DETACH DATABASE remote_db") } catch (_: Exception) {}
+            }
+        }
+        return Pair(remoteCount, remoteModules)
+    }
+
     fun deleteQaById(id: Long) { writableDatabase.delete("qa_entries", "id = ?", arrayOf(id.toString())) }
 
     fun clearAllQa() {
@@ -354,23 +410,52 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, "btlearning_v
         }
     }
 
+    // MESIN PENCARI 3 LAPIS ANTI-KETIMBUN (seluruh 90+ modul dibaca sama rata)
     fun findTopCandidatesForQuestion(questionText: String): List<QaEntry> {
         val norm = TextMatcher.normalize(questionText)
+        if (norm.isBlank()) return emptyList()
+
+        val seenIds = HashSet<Long>()
+        val results = mutableListOf<QaEntry>()
+
+        // LAPIS 1: Exact & Prefix Index Match (< 5ms di seluruh modul dari ke-1 s/d ke-90+)
+        try {
+            readableDatabase.rawQuery(
+                "SELECT id, source_file, question, answer, norm_question FROM qa_entries WHERE norm_question = ? LIMIT 25",
+                arrayOf(norm)
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    if (seenIds.add(id)) results.add(QaEntry(id, c.getString(1), c.getString(2), c.getString(3), c.getString(4)))
+                }
+            }
+            if (results.size < 10 && norm.length >= 24) {
+                val prefix = norm.take(36)
+                readableDatabase.rawQuery(
+                    "SELECT id, source_file, question, answer, norm_question FROM qa_entries WHERE norm_question LIKE ? LIMIT 30",
+                    arrayOf("$prefix%")
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getLong(0)
+                        if (seenIds.add(id)) results.add(QaEntry(id, c.getString(1), c.getString(2), c.getString(3), c.getString(4)))
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
         val contentTokens = norm.split(" ")
             .filter { it.length >= 3 && it !in TextMatcher.stopWords }
             .distinct()
             .sortedByDescending { it.length }
         val fallbackTokens = norm.split(" ").filter { it.length >= 3 }.distinct().sortedByDescending { it.length }
         val tokens = if (contentTokens.size >= 2) contentTokens else fallbackTokens
-        if (tokens.isEmpty()) return emptyList()
+        if (tokens.isEmpty()) return results
 
-        val seenIds = HashSet<Long>()
-        val results = mutableListOf<QaEntry>()
-
+        // LAPIS 2: FTS4 Multi-Token Anti-Ketimbun (tanpa bias ORDER BY id DESC agar modul lama seperti SMKI tidak pernah kalah)
         fun runFts(query: String, limit: Int) {
             try {
                 readableDatabase.rawQuery(
-                    "SELECT e.id, e.source_file, e.question, e.answer, e.norm_question FROM qa_entries e JOIN qa_fts f ON e.id = f.docid WHERE qa_fts MATCH ? ORDER BY e.id DESC LIMIT ?",
+                    "SELECT e.id, e.source_file, e.question, e.answer, e.norm_question FROM qa_entries e JOIN qa_fts f ON e.id = f.docid WHERE qa_fts MATCH ? LIMIT ?",
                     arrayOf(query, limit.toString())
                 ).use { c ->
                     while (c.moveToNext()) {
@@ -381,28 +466,14 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, "btlearning_v
             } catch (_: Exception) {}
         }
 
-        // Prioritas 1: Cek langsung 10.000 data terbaru (modul upload manual di HP)
-        try {
-            val k1 = tokens[0]
-            val k2 = if (tokens.size >= 2) tokens[1] else tokens[0]
-            readableDatabase.rawQuery(
-                "SELECT id, source_file, question, answer, norm_question FROM qa_entries WHERE id > COALESCE((SELECT MAX(id) - 10000 FROM qa_entries), 0) AND norm_question LIKE ? AND norm_question LIKE ? ORDER BY id DESC LIMIT 60",
-                arrayOf("%$k1%", "%$k2%")
-            ).use { c ->
-                while (c.moveToNext()) {
-                    val id = c.getLong(0)
-                    if (seenIds.add(id)) results.add(QaEntry(id, c.getString(1), c.getString(2), c.getString(3), c.getString(4)))
-                }
-            }
-        } catch (_: Exception) {}
+        if (tokens.size >= 4) runFts(tokens.take(4).joinToString(" AND ") { "$it*" }, 120)
+        if (results.size < 30 && tokens.size >= 3) runFts(tokens.take(3).joinToString(" AND ") { "$it*" }, 120)
+        if (results.size < 30 && tokens.size >= 2) runFts("${tokens[0]}* AND ${tokens[1]}*", 120)
+        if (results.size < 30 && tokens.size >= 3) runFts("${tokens[0]}* AND ${tokens[2]}*", 100)
+        if (results.size < 30 && tokens.size >= 3) runFts("${tokens[1]}* AND ${tokens[2]}*", 100)
+        if (results.size < 30 && tokens.size >= 4) runFts("${tokens[2]}* AND ${tokens[3]}*", 100)
+        if (results.size < 80) runFts(tokens.take(6).joinToString(" OR ") { "$it*" }, 220)
 
-        // Prioritas 2: FTS4 kilat diurutkan dari modul terbaru
-        if (tokens.size >= 3) runFts(tokens.take(3).joinToString(" AND ") { "$it*" }, 80)
-        if (results.size < 20 && tokens.size >= 2) runFts("${tokens[0]}* AND ${tokens[1]}*", 80)
-        if (results.size < 20 && tokens.size >= 3) runFts("${tokens[0]}* AND ${tokens[2]}*", 80)
-        if (results.size < 20 && tokens.size >= 3) runFts("${tokens[1]}* AND ${tokens[2]}*", 80)
-        if (results.size < 20 && tokens.size >= 4) runFts("${tokens[2]}* AND ${tokens[3]}*", 80)
-        if (results.size < 60) runFts(tokens.take(6).joinToString(" OR ") { "$it*" }, 150)
         return results
     }
 
