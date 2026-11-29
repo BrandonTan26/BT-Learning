@@ -150,7 +150,7 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    // ==================== MAIN UI (CLEAN MODERN STYLE) ====================
+    // ==================== MAIN UI ====================
     private fun buildMainUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -395,7 +395,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== FAST TURBO AUTOPILOT ENGINE ====================
+    // ==================== FAST TURBO AUTOPILOT + DOUBLE CROSSCHECK ====================
     private fun startScanning() {
         isScanning = true
         isCycleRunning = false
@@ -620,7 +620,7 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    // ==================== AUTO-UPDATE POPUP (LIKE REFERENCE APK) ====================
+    // ==================== AUTO-UPDATE POPUP ====================
     private suspend fun checkAppUpdate(showIfUpToDate: Boolean) {
         val rel = GithubApi.fetchLatestRelease()
         val currentCode = getAppVersionCode()
@@ -861,7 +861,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== DIALOG: DAFTAR MATERI (CARD PER MODUL) ====================
+    // ==================== DIALOG: DAFTAR MATERI ====================
     private fun showMateriDialog() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1057,7 +1057,7 @@ class MainActivity : AppCompatActivity() {
             }.setNegativeButton("Batal", null).show()
     }
 
-    // ==================== DIALOG: RIWAYAT KUIS (CARD STYLE) ====================
+    // ==================== DIALOG: RIWAYAT KUIS ====================
     private fun showHistoryDialog() {
         lifecycleScope.launch(Dispatchers.IO) {
             val history = db.getRecentHistory(80)
@@ -1080,8 +1080,8 @@ class MainActivity : AppCompatActivity() {
                     setPadding(0, dp(10), 0, dp(10))
                 }
                 val swTxt = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
-                swTxt.addView(TextView(this@MainActivity).apply { text = "Mode Koreksi & Verifikasi AI"; textSize = 13f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#0F172A")) })
-                swTxt.addView(TextView(this@MainActivity).apply { text = "AI mengecek jawaban modul secara otomatis"; textSize = 11f; setTextColor(Color.parseColor("#64748B")) })
+                swTxt.addView(TextView(this@MainActivity).apply { text = "AI Cadangan Otomatis"; textSize = 13f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#0F172A")) })
+                swTxt.addView(TextView(this@MainActivity).apply { text = "AI menjawab soal yang belum ada di Bank Modul"; textSize = 11f; setTextColor(Color.parseColor("#64748B")) })
                 val sw = SwitchCompat(this@MainActivity).apply {
                     isChecked = prefs.aiCorrectionEnabled
                     setOnCheckedChangeListener { _, c -> prefs.aiCorrectionEnabled = c; refreshCounters() }
@@ -1140,7 +1140,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== DIALOG: PENGATURAN (CLEAN CARD STYLE) ====================
+    // ==================== DIALOG: PENGATURAN ====================
     private fun showSettingsDialog() {
         val scroll = ScrollView(this)
         val root = LinearLayout(this).apply {
@@ -1153,7 +1153,7 @@ class MainActivity : AppCompatActivity() {
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val hCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
         hCol.addView(TextView(this).apply { text = "Pengaturan"; textSize = 19f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#0F172A")) })
-        hCol.addView(TextView(this).apply { text = "Fitur cerdas, update & akun NIK"; textSize = 12f; setTextColor(Color.parseColor("#64748B")) })
+        hCol.addView(TextView(this).apply { text = "AI Gemini, fitur cerdas, update & akun NIK"; textSize = 12f; setTextColor(Color.parseColor("#64748B")) })
         val btnClose = TextView(this).apply {
             text = "Tutup"; textSize = 12f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#0F172A"))
             background = boxBg("#FFFFFF", 12, "#CBD5E1"); setPadding(dp(14), dp(8), dp(14), dp(8))
@@ -1175,8 +1175,71 @@ class MainActivity : AppCompatActivity() {
         val aiReady = prefs.geminiApiKey.isNotBlank()
         vipCard.addView(vipBadge)
         vipCard.addView(TextView(this).apply { text = "BT-Learning • ${getAppVersionName()}"; textSize = 15f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#0F172A")); setPadding(0, dp(8), 0, dp(2)) })
-        vipCard.addView(TextView(this).apply { text = "AI Tertanam: ${if (aiReady) "AKTIF OTOMATIS" else "Belum diset di Secret"} • Tanpa Batas NIK"; textSize = 12f; setTextColor(Color.parseColor("#92400E")) })
+        vipCard.addView(TextView(this).apply { text = "Status AI: ${if (aiReady) "SIAP DIGUNAKAN" else "Belum diset"} • Tanpa Batas NIK"; textSize = 12f; setTextColor(Color.parseColor("#92400E")) })
         root.addView(vipCard)
+
+        // Kartu Gemini API Key Manual + Tes & Aktif
+        root.addView(TextView(this).apply { text = "PENGATURAN AI GEMINI (MANUAL / BAWAAN)"; textSize = 11f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#64748B")); setPadding(dp(4), 0, 0, dp(6)) })
+        val aiCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = boxBg("#EFF6FF", 14, "#93C5FD")
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+        }
+        val isCustomKey = prefs.geminiApiKey.isNotBlank() && prefs.geminiApiKey != BuildConfig.DEFAULT_GEMINI_KEY
+        val tvAiStatus = TextView(this).apply {
+            textSize = 12f; setTypeface(null, Typeface.BOLD)
+            text = when {
+                isCustomKey -> "✅ STATUS AI: AKTIF (API Key Manual)"
+                BuildConfig.DEFAULT_GEMINI_KEY.isNotBlank() -> "✅ STATUS AI: AKTIF (Key Bawaan)"
+                else -> "❌ STATUS AI: BELUM AKTIF (Masukkan API Key)"
+            }
+            setTextColor(Color.parseColor(if (prefs.geminiApiKey.isNotBlank()) "#15803D" else "#DC2626"))
+        }
+        val etApiKey = EditText(this).apply {
+            hint = "Tempel API Key Gemini kamu (AIza...) biar tidak rebutan kuota"
+            textSize = 12f
+            setText(if (isCustomKey) prefs.geminiApiKey else "")
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val aiBtnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        }
+        val btnTestAi = TextView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1.2f)
+            gravity = Gravity.CENTER; text = "⚡ Tes & Aktifkan"; textSize = 12f; setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE); background = boxBg("#16A34A", 10)
+            setOnClickListener {
+                val typed = etApiKey.text.toString().trim()
+                prefs.geminiApiKey = typed
+                val activeKey = prefs.geminiApiKey
+                text = "⏳ Mengecek..."
+                tvAiStatus.text = "⏳ Menghubungi server Gemini..."
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val res = GeminiHelper.testKey(activeKey)
+                    withContext(Dispatchers.Main) {
+                        text = "⚡ Tes & Aktifkan"
+                        tvAiStatus.text = if (res.ok) "✅ STATUS AI: ${res.message}" else "❌ STATUS AI: ${res.message}"
+                        tvAiStatus.setTextColor(Color.parseColor(if (res.ok) "#15803D" else "#DC2626"))
+                        refreshCounters()
+                        Toast.makeText(this@MainActivity, res.message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+        val btnGetKey = TextView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginStart = dp(8) }
+            gravity = Gravity.CENTER; text = "🔑 Ambil Key"; textSize = 12f; setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#1E3A8A")); background = boxBg("#FFFFFF", 10, "#93C5FD")
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/app/apikey")))
+                } catch (_: Exception) {}
+            }
+        }
+        aiBtnRow.addView(btnTestAi); aiBtnRow.addView(btnGetKey)
+        aiCard.addView(tvAiStatus); aiCard.addView(etApiKey); aiCard.addView(aiBtnRow)
+        root.addView(aiCard)
 
         root.addView(TextView(this).apply { text = "FITUR & PREFERENSI"; textSize = 11f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#64748B")); setPadding(dp(4), 0, 0, dp(6)) })
         val prefCard = LinearLayout(this).apply {
@@ -1193,7 +1256,7 @@ class MainActivity : AppCompatActivity() {
             row.addView(tCol); row.addView(sw)
             return row
         }
-        prefCard.addView(prefSwitch("AI Koreksi Jawaban", "Verifikasi ulang & jawab soal yang belum ada di modul", prefs.aiCorrectionEnabled) { prefs.aiCorrectionEnabled = it; refreshCounters() })
+        prefCard.addView(prefSwitch("AI Cadangan Jawaban", "Jawab otomatis soal yang belum ada di Bank Modul", prefs.aiCorrectionEnabled) { prefs.aiCorrectionEnabled = it; refreshCounters() })
         prefCard.addView(prefSwitch("Auto Pilot Kuis", "Otomatis Next halaman hingga sebelum Finish", prefs.autoPilotEnabled) { prefs.autoPilotEnabled = it; switchAutoQuick.isChecked = it; refreshCounters() })
         prefCard.addView(prefSwitch("Musik Latar (BGM)", "Putar musik latar saat membuka aplikasi", prefs.bgmEnabled) { prefs.bgmEnabled = it; bgm.startIfEnabled(it) })
         prefCard.addView(prefSwitch("Alarm Selesai", "Bunyi & getar saat kuis selesai diisi", prefs.finishAlarmEnabled) { prefs.finishAlarmEnabled = it })
