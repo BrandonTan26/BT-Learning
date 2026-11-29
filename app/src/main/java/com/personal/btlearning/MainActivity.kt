@@ -1026,11 +1026,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleFilesUpload(uris: List<Uri>) {
         activeUploadStatus?.visibility = View.VISIBLE
-        activeUploadStatus?.text = "Membaca ${uris.size} file..."
+        activeUploadStatus?.text = "Mengecek ${uris.size} file..."
         lifecycleScope.launch(Dispatchers.IO) {
             var total = 0
+            val skipped = mutableListOf<String>()
             for (uri in uris) {
                 try {
+                    val fileName = StreamingFileParser.getFileName(this@MainActivity, uri)
+                    if (db.isModuleExists(fileName)) {
+                        skipped.add(fileName)
+                        continue
+                    }
                     total += StreamingFileParser.parseAndStore(this@MainActivity, uri, db) { msg ->
                         runOnUiThread { activeUploadStatus?.text = msg }
                     }
@@ -1039,7 +1045,14 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             withContext(Dispatchers.Main) {
-                activeUploadStatus?.text = "✅ Selesai! +$total soal ditambahkan."
+                activeUploadStatus?.text = when {
+                    skipped.isNotEmpty() && total == 0 -> "⚠️ Ditolak (modul duplikat): ${skipped.joinToString(", ")}"
+                    skipped.isNotEmpty() -> "✅ +$total soal masuk • Ditolak duplikat: ${skipped.joinToString(", ")}"
+                    else -> "✅ Selesai! +$total soal ditambahkan."
+                }
+                if (skipped.isNotEmpty()) {
+                    Toast.makeText(this@MainActivity, "Modul sudah ada (ditolak): ${skipped.joinToString(", ")}", Toast.LENGTH_LONG).show()
+                }
                 activeModuleRefresh?.invoke()
             }
         }
