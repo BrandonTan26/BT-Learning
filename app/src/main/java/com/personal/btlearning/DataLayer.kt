@@ -307,6 +307,11 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, "btlearning_v
         writableDatabase.delete("qa_entries", "source_file = ?", arrayOf(sourceFile))
     }
 
+    fun isModuleExists(sourceFile: String): Boolean = readableDatabase.rawQuery(
+        "SELECT 1 FROM qa_entries WHERE LOWER(source_file) = LOWER(?) LIMIT 1",
+        arrayOf(sourceFile.trim())
+    ).use { it.moveToFirst() }
+
     fun getHistoryCount(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM quiz_history", null).use {
         if (it.moveToFirst()) it.getInt(0) else 0
     }
