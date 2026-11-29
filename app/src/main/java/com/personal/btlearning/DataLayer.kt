@@ -365,7 +365,7 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, "btlearning_v
         fun runFts(query: String, limit: Int) {
             try {
                 readableDatabase.rawQuery(
-                    "SELECT e.id, e.source_file, e.question, e.answer, e.norm_question FROM qa_entries e JOIN qa_fts f ON e.id = f.docid WHERE qa_fts MATCH ? LIMIT ?",
+                    "SELECT e.id, e.source_file, e.question, e.answer, e.norm_question FROM qa_entries e JOIN qa_fts f ON e.id = f.docid WHERE qa_fts MATCH ? ORDER BY e.id DESC LIMIT ?",
                     arrayOf(query, limit.toString())
                 ).use { c ->
                     while (c.moveToNext()) {
@@ -376,6 +376,22 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(context, "btlearning_v
             } catch (_: Exception) {}
         }
 
+        // Prioritas 1: Cek langsung 10.000 data terbaru (modul upload manual di HP)
+        try {
+            val k1 = tokens[0]
+            val k2 = if (tokens.size >= 2) tokens[1] else tokens[0]
+            readableDatabase.rawQuery(
+                "SELECT id, source_file, question, answer, norm_question FROM qa_entries WHERE id > COALESCE((SELECT MAX(id) - 10000 FROM qa_entries), 0) AND norm_question LIKE ? AND norm_question LIKE ? ORDER BY id DESC LIMIT 60",
+                arrayOf("%$k1%", "%$k2%")
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    if (seenIds.add(id)) results.add(QaEntry(id, c.getString(1), c.getString(2), c.getString(3), c.getString(4)))
+                }
+            }
+        } catch (_: Exception) {}
+
+        // Prioritas 2: FTS4 kilat diurutkan dari modul terbaru
         if (tokens.size >= 3) runFts(tokens.take(3).joinToString(" AND ") { "$it*" }, 80)
         if (results.size < 20 && tokens.size >= 2) runFts("${tokens[0]}* AND ${tokens[1]}*", 80)
         if (results.size < 20 && tokens.size >= 3) runFts("${tokens[0]}* AND ${tokens[2]}*", 80)
