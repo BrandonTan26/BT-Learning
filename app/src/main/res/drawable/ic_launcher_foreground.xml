@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Bingkai Hexagon Smart Tech -->
+    <path
+        android:pathData="M54,23 L79,37.5 L79,66.5 L54,81 L29,66.5 L29,37.5 Z"
+        android:fillColor="#22FFFFFF"
+        android:strokeWidth="2.6"
+        android:strokeColor="#F5F3FF"
+        android:strokeLineJoin="round" />
+
+    <!-- Jalur Neural Network AI -->
+    <path
+        android:pathData="M42,45 L54,39 L66,45 M42,45 L42,61 L54,68 L66,61 L66,45 M42,45 L54,54 L66,45 M54,54 L54,68"
+        android:strokeWidth="2.2"
+        android:strokeColor="#E9D5FF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Titik Node AI (Putih & Aksen Cyan-Violet) -->
+    <path android:pathData="M54,39m-3.2,0a3.2,3.2 0,1 1,6.4 0a3.2,3.2 0,1 1,-6.4 0" android:fillColor="#FFFFFF" />
+    <path android:pathData="M42,45m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0" android:fillColor="#38BDF8" />
+    <path android:pathData="M66,45m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0" android:fillColor="#38BDF8" />
+    <path android:pathData="M42,61m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0" android:fillColor="#E879F9" />
+    <path android:pathData="M66,61m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0" android:fillColor="#E879F9" />
+    <path android:pathData="M54,68m-3.2,0a3.2,3.2 0,1 1,6.4 0a3.2,3.2 0,1 1,-6.4 0" android:fillColor="#FFFFFF" />
+
+    <!-- Inti Sparkle Smart AI di Tengah -->
+    <path
+        android:pathData="M54,46 C54.8,51.2 56.8,53.2 62,54 C56.8,54.8 54.8,56.8 54,62 C53.2,56.8 51.2,54.8 46,54 C51.2,53.2 53.2,51.2 54,46 Z"
+        android:fillColor="#FFFFFF" />
+
+    <!-- Sparkle Kecil Pojok Kanan Atas -->
+    <path
+        android:pathData="M74,27 C74.5,29.5 75.5,30.5 78,31 C75.5,31.5 74.5,32.5 74,35 C73.5,32.5 72.5,31.5 70,31 C72.5,30.5 73.5,29.5 74,27 Z"
+        android:fillColor="#F0ABFC" />
+</vector>
