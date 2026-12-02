@@ -50,13 +50,20 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p ~/.android
-          if gh release download kisi-db-latest -p debug.keystore -O ~/.android/debug.keystore --clobber >/dev/null 2>&1; then
-            echo "Menggunakan keystore tetap yang sudah tersimpan."
+          mkdir -p "$HOME/.android"
+          HAS_KEY=$(gh release view kisi-db-latest --json assets -q '.assets[].name' | grep -x "debug.keystore" || true)
+          if [ -n "$HAS_KEY" ]; then
+            echo "Keystore tetap ditemukan di GitHub. Mengunduh..."
+            gh release download kisi-db-latest -p "debug.keystore" -D "$HOME/.android" --clobber
           else
-            keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-            gh release upload kisi-db-latest ~/.android/debug.keystore --clobber
+            echo "Membuat keystore tetap untuk pertama kali..."
+            keytool -genkey -v -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            gh release upload kisi-db-latest "$HOME/.android/debug.keystore" --clobber
           fi
+          ls -lh "$HOME/.android/debug.keystore"
 
       - name: Sinkronkan versionCode & versionName dengan Build Number
         env:
@@ -118,5 +125,5 @@ jobs:
           QA_COUNT=$(python3 -c "import json; print(json.load(open('build_output/db_meta.json')).get('qa_count', 0))")
           gh release create "$TAG" BT-AH.apk \
             --title "BT-V.2.${RUN_NUM} ULTIMATE" \
-            --notes "Update BT-Learning Build #${RUN_NUM} - ${MOD_COUNT} modul (${QA_COUNT} soal unik) siap pakai + Fix Auto-Update & Keystore Tetap." \
+            --notes "Update BT-Learning Build #${RUN_NUM} - ${MOD_COUNT} modul (${QA_COUNT} soal unik) siap pakai + Shortcut Grade C3-C7&8 & Keystore Permanen." \
             --latest
