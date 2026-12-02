@@ -9,7 +9,7 @@
         android:allowBackup="true"
         android:icon="@drawable/ic_launcher_bt"
         android:roundIcon="@drawable/ic_launcher_bt"
-        android:label="BT Learning"
+        android:label="BT Tech"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.Light.NoActionBar"
         android:usesCleartextTraffic="true"
