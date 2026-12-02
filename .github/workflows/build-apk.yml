@@ -46,24 +46,24 @@ jobs:
           java-version: "17"
           distribution: "temurin"
 
-      - name: Setup Fixed Debug Keystore (Anti Paket Berbenturan)
+      - name: Setup Keystore Permanen (btlearning.keystore)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p "$HOME/.android"
-          HAS_KEY=$(gh release view kisi-db-latest --json assets -q '.assets[].name' | grep -x "debug.keystore" || true)
+          HAS_KEY=$(gh release view kisi-db-latest --json assets -q '.assets[].name' | grep -x "btlearning.keystore" || true)
           if [ -n "$HAS_KEY" ]; then
-            echo "Keystore tetap ditemukan di GitHub. Mengunduh..."
-            gh release download kisi-db-latest -p "debug.keystore" -D "$HOME/.android" --clobber
+            echo "Keystore permanen ditemukan. Mengunduh..."
+            gh release download kisi-db-latest -p "btlearning.keystore" -D "$HOME/.android" --clobber
           else
-            echo "Membuat keystore tetap untuk pertama kali..."
-            keytool -genkey -v -keystore "$HOME/.android/debug.keystore" \
-              -storepass android -alias androiddebugkey -keypass android \
+            echo "Membuat keystore permanen pertama kali..."
+            keytool -genkey -v -keystore "$HOME/.android/btlearning.keystore" \
+              -storepass btlearning123 -alias btlearning -keypass btlearning123 \
               -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-            gh release upload kisi-db-latest "$HOME/.android/debug.keystore" --clobber
+              -dname "CN=BTLearning,O=BTLearning,C=ID"
+            gh release upload kisi-db-latest "$HOME/.android/btlearning.keystore" --clobber
           fi
-          ls -lh "$HOME/.android/debug.keystore"
+          ls -lh "$HOME/.android/btlearning.keystore"
 
       - name: Sinkronkan versionCode & versionName dengan Build Number
         env:
@@ -109,10 +109,19 @@ jobs:
             gradle assembleDebug
           fi
 
-      - name: Prepare BT-AH.apk
+      - name: Sign Ulang BT-AH.apk dengan Keystore Permanen
         run: |
           APK_FILE=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
-          cp "$APK_FILE" BT-AH.apk
+          BUILD_TOOLS=$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/* | sort -V | tail -n 1)
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$APK_FILE" aligned.apk
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$HOME/.android/btlearning.keystore" \
+            --ks-key-alias btlearning \
+            --ks-pass pass:btlearning123 \
+            --key-pass pass:btlearning123 \
+            --out BT-AH.apk \
+            aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --print-certs BT-AH.apk
           ls -lh BT-AH.apk
 
       - name: Publish APK Release
@@ -125,5 +134,5 @@ jobs:
           QA_COUNT=$(python3 -c "import json; print(json.load(open('build_output/db_meta.json')).get('qa_count', 0))")
           gh release create "$TAG" BT-AH.apk \
             --title "BT-V.2.${RUN_NUM} ULTIMATE" \
-            --notes "Update BT-Learning Build #${RUN_NUM} - ${MOD_COUNT} modul (${QA_COUNT} soal unik) siap pakai + Shortcut Grade C3-C7&8 & Keystore Permanen." \
+            --notes "Update BT-Learning Build #${RUN_NUM} - ${MOD_COUNT} modul (${QA_COUNT} soal unik) siap pakai + Tanda Tangan APK Permanen." \
             --latest
