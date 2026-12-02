@@ -60,6 +60,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnAction: TextView
     private lateinit var tvFooterVersion: TextView
 
+    private val gradeShortcuts = listOf(
+        Triple("C3", "id=2205", "https://alfalearning.sat.co.id/course/view.php?id=2205"),
+        Triple("C4", "id=2272", "https://alfalearning.sat.co.id/course/view.php?id=2272"),
+        Triple("A5", "id=2218", "https://alfalearning.sat.co.id/course/view.php?id=2218"),
+        Triple("A6", "id=2270", "https://alfalearning.sat.co.id/course/view.php?id=2270"),
+        Triple("C7&8", "id=2217", "https://alfalearning.sat.co.id/course/view.php?id=2217")
+    )
+    private val gradeButtons = mutableListOf<Pair<String, TextView>>()
+
     private var scanJob: Job? = null
     private var nextPageTriggerJob: Job? = null
     private var isScanning = false
@@ -143,6 +152,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         etUrl.setText(prefs.lastUrl)
+        updateActiveGradeHighlight(prefs.lastUrl)
         webView.loadUrl(prefs.lastUrl)
     }
 
@@ -168,6 +178,19 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private fun updateActiveGradeHighlight(url: String) {
+        gradeButtons.forEach { (key, btn) ->
+            val active = url.contains(key, ignoreCase = true)
+            if (active) {
+                btn.background = boxBg("#2563EB", 9, "#60A5FA")
+                btn.setTextColor(Color.WHITE)
+            } else {
+                btn.background = boxBg("#1E293B", 9, "#334155")
+                btn.setTextColor(Color.parseColor("#CBD5E1"))
+            }
+        }
+    }
+
     // ==================== MAIN UI ====================
     private fun buildMainUi() {
         val root = LinearLayout(this).apply {
@@ -180,7 +203,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Color.parseColor("#0F172A"))
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setPadding(dp(10), dp(10), dp(10), dp(6))
         }
         etUrl = EditText(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f)
@@ -214,6 +237,36 @@ class MainActivity : AppCompatActivity() {
         }
         topBar.addView(etUrl); topBar.addView(btnReload); topBar.addView(btnSettings); topBar.addView(btnGo)
         root.addView(topBar)
+
+        // Baris shortcut cepat Grade FT (C3, C4, A5, A6, C7&8)
+        val gradeBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#0F172A"))
+            setPadding(dp(10), 0, dp(10), dp(8))
+        }
+        gradeButtons.clear()
+        gradeShortcuts.forEachIndexed { idx, (label, idKey, targetUrl) ->
+            val pill = TextView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(0, dp(30), 1f).apply {
+                    if (idx > 0) marginStart = dp(6)
+                }
+                gravity = Gravity.CENTER
+                text = label
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#CBD5E1"))
+                background = boxBg("#1E293B", 9, "#334155")
+                setOnClickListener {
+                    etUrl.setText(targetUrl)
+                    updateActiveGradeHighlight(targetUrl)
+                    webView.loadUrl(targetUrl)
+                }
+            }
+            gradeButtons.add(idKey to pill)
+            gradeBar.addView(pill)
+        }
+        root.addView(gradeBar)
 
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3))
@@ -339,6 +392,7 @@ class MainActivity : AppCompatActivity() {
                 currentPageUrl = url ?: currentPageUrl
                 etUrl.setText(currentPageUrl)
                 prefs.lastUrl = currentPageUrl
+                updateActiveGradeHighlight(currentPageUrl)
                 webView.evaluateJavascript(MoodleJs.BASE, null)
                 updateContextForUrl(currentPageUrl)
 
@@ -373,6 +427,7 @@ class MainActivity : AppCompatActivity() {
         var u = etUrl.text.toString().trim()
         if (u.isEmpty()) u = "https://alfalearning.sat.co.id/"
         if (!u.startsWith("http://") && !u.startsWith("https://")) u = "https://$u"
+        updateActiveGradeHighlight(u)
         webView.loadUrl(u)
     }
 
@@ -462,7 +517,6 @@ class MainActivity : AppCompatActivity() {
         var histType = "BANK MODUL"
         var histConf = 100
 
-        // Prioritas 100% Bank Modul (semua 90+ modul dibaca sama rata; AI hanya jika tidak ada di modul)
         if (match != null && match.confidence >= 55) {
             finalOption = match.option
             finalBadge = "✓ ${match.confidence}% • MODUL"
@@ -535,14 +589,12 @@ class MainActivity : AppCompatActivity() {
                     var answered = 0
                     val useAi = prefs.aiCorrectionEnabled && prefs.geminiApiKey.isNotBlank()
 
-                    // TAHAP 1: Scan seluruh soal di halaman
                     for (q in questions) {
                         if (!isActive || !isScanning) break
                         if (solveSingleQuestion(q, useAi, isCrosscheck = false)) answered++
                         delay(40)
                     }
 
-                    // TAHAP 2: DOUBLE CROSSCHECK (pastikan tidak ada 1 soal pun yang terlewat)
                     if (isActive && isScanning) {
                         delay(250)
                         val recheckRaw = evalJsSuspend(MoodleJs.EXTRACT_Q)
@@ -1227,7 +1279,6 @@ class MainActivity : AppCompatActivity() {
         vipCard.addView(TextView(this).apply { text = "Status AI: ${if (aiReady) "SIAP DIGUNAKAN" else "Belum diset"} • Tanpa Batas NIK"; textSize = 12f; setTextColor(Color.parseColor("#92400E")) })
         root.addView(vipCard)
 
-        // Kartu Gemini API Key Manual + Tes & Aktif
         root.addView(TextView(this).apply { text = "PENGATURAN AI GEMINI (MANUAL / BAWAAN)"; textSize = 11f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#64748B")); setPadding(dp(4), 0, 0, dp(6)) })
         val aiCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(12), dp(14), dp(12))
